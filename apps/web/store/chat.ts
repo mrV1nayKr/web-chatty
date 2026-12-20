@@ -27,7 +27,7 @@ interface ChatState {
   setReplyTo: (m: Message | null) => void;
 
   loadConversations: () => Promise<void>;
-  selectConversation: (id: string) => Promise<void>;
+  selectConversation: (id: string | null) => Promise<void>;
   loadOlderMessages: (conversationId: string) => Promise<void>;
   sendMessage: (content: string, replyToId?: string) => Promise<void>;
   editMessage: (messageId: string, content: string) => Promise<void>;
@@ -35,6 +35,7 @@ interface ChatState {
   toggleReaction: (messageId: string, emoji: string) => Promise<void>;
   emitTyping: (isTyping: boolean) => void;
   openDmWith: (userId: string) => Promise<ConversationDTO>;
+  registerConversation: (convo: ConversationDTO) => void;
   searchUsers: (q: string) => Promise<PublicUser[]>;
 
   // internal, used by socket bindings
@@ -82,6 +83,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   selectConversation: async (id) => {
     set({ activeConversationId: id, replyTo: null });
+    if (!id) return;
     const socket = getSocket();
     if (socket.connected) {
       socket.emit(SOCKET_EVENTS.CONVERSATION_OPEN, { conversationId: id }, (res: Ack & { online?: Record<string, PresenceInfo> }) => {
@@ -198,6 +200,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
     await get().selectConversation(convo.id);
     return convo;
   },
+
+  registerConversation: (convo) =>
+    set((s) => ({
+      conversations: s.conversations.some((c) => c.id === convo.id)
+        ? s.conversations
+        : [...s.conversations, convo],
+    })),
 
   searchUsers: async (q) => {
     const { data } = await api.get<{ users: PublicUser[] }>("/users/search", { params: { q } });

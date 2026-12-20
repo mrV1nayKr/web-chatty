@@ -2,7 +2,9 @@ import type { Message, PublicUser, UserStatus } from "@chatty/shared";
 
 export interface ConversationDTO {
   id: string;
-  type: "dm" | "group" | "server";
+  type: "dm" | "group" | "server" | "channel";
+  name?: string; // display name for channel conversations (e.g. "general")
+  serverId?: string;
   participants: PublicUser[];
   lastMessage: {
     id: string;

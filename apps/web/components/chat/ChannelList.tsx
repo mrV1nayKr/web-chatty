@@ -7,6 +7,7 @@ import { useChatStore } from "@/store/chat";
 import type { ConversationDTO } from "@/lib/types";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { Volume2 } from "lucide-react";
 
 function channelToConversation(c: ChannelDTO, serverId: string): ConversationDTO {
   return {
@@ -79,7 +80,7 @@ export function ChannelList({ serverId }: { serverId: string }) {
             onChange={(e) => setName(e.target.value)}
             className="!py-1.5 text-xs"
           />
-          {error && <p className="text-xs text-red-400">{error}</p>}
+          {error && <p className="text-xs text-zinc-300">{error}</p>}
           <Button type="submit" className="w-full !py-1.5 text-xs" disabled={!name.trim()}>
             Create
           </Button>
@@ -111,7 +112,7 @@ export function ChannelList({ serverId }: { serverId: string }) {
               className="flex w-full cursor-not-allowed items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-600"
               title="Voice coming soon"
             >
-              <span>🔊</span>
+              <Volume2 className="h-4 w-4 text-zinc-600" />
               <span className="truncate">{c.name}</span>
             </div>
           ))}
@@ -130,7 +131,7 @@ export function ChannelList({ serverId }: { serverId: string }) {
                 void useChatStore.getState().selectConversation(null);
               }
             }}
-            className="text-xs text-zinc-500 hover:text-red-400"
+            className="text-xs text-zinc-500 hover:text-zinc-200"
           >
             Leave server
           </button>

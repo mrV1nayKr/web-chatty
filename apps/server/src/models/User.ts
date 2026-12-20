@@ -7,6 +7,7 @@ export interface IUser extends Document {
   email: string;
   passwordHash?: string;
   avatar?: string | null;
+  inviteCode?: string | null;
   status: UserStatus;
   lastSeen?: Date;
   createdAt: Date;
@@ -33,6 +34,7 @@ const userSchema = new Schema<IUser>(
       match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
     },
     supabaseId: { type: String, unique: true, sparse: true, index: true },
+    inviteCode: { type: String, unique: true, sparse: true },
     passwordHash: { type: String, select: false },
     avatar: { type: String, default: null },
     status: {

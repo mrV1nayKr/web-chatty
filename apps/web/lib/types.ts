@@ -3,7 +3,11 @@ import type { Message, PublicUser, UserStatus } from "@chatty/shared";
 export interface ConversationDTO {
   id: string;
   type: "dm" | "group" | "server" | "channel";
-  name?: string; // display name for channel conversations (e.g. "general")
+  name?: string | null; // group name / channel name
+  avatar?: string | null; // group avatar url (/uploads/...)
+  ownerId?: string | null;
+  admins?: string[];
+  memberCount?: number;
   serverId?: string;
   participants: PublicUser[];
   lastMessage: {
@@ -12,7 +16,9 @@ export interface ConversationDTO {
     createdAt: string;
     senderUsername?: string;
   } | null;
+  unreadCount?: number;
   updatedAt: string;
+  createdAt?: string;
 }
 
 export interface PresenceInfo {

@@ -8,5 +8,6 @@ export const conversationRouter = Router();
 conversationRouter.use(protect);
 
 conversationRouter.get("/", asyncHandler(convoController.listConversations));
+conversationRouter.post("/", asyncHandler(convoController.openDm));
 conversationRouter.post("/dm", asyncHandler(convoController.openDm));
 conversationRouter.get("/:id/messages", asyncHandler(convoController.listMessages));

@@ -21,7 +21,11 @@ import { Conversation } from "../models/Conversation.js";
 import { Message as MessageModel } from "../models/Message.js";
 import { User } from "../models/User.js";
 import { ServerMember } from "../models/ServerMember.js";
+import { Friendship } from "../models/Friendship.js";
+import { Block } from "../models/Block.js";
 import { canAccessConversation, serializeMessage } from "../controllers/conversationController.js";
+import { areFriends } from "../services/friendService.js";
+import { z } from "zod";
 
 /* ------------------------------- Presence ---------------------------------- */
 
@@ -54,6 +58,10 @@ async function conversationPartnerIds(userId: string): Promise<string[]> {
   const myServers = await ServerMember.find({ userId: uid }).select("serverId");
   const serverIds = myServers.map((m) => m.serverId);
 
+  const friendships = await Friendship.find({
+    $or: [{ userA: uid }, { userB: uid }],
+  }).select("userA userB");
+
   const convos = await Conversation.find({
     $or: [
       { participants: uid },
@@ -62,6 +70,10 @@ async function conversationPartnerIds(userId: string): Promise<string[]> {
   }).select("participants serverId type");
 
   const partners = new Set<string>();
+  for (const f of friendships) {
+    const fid = f.userA.toString() === userId ? f.userB.toString() : f.userA.toString();
+    partners.add(fid);
+  }
   for (const c of convos) {
     if (c.type === "channel" && c.serverId) {
       const members = await ServerMember.find({ serverId: c.serverId }).select("userId");
@@ -94,6 +106,142 @@ async function emitPresence(userId: string, online: boolean) {
 
 let io: Server | null = null;
 
+/* ---------------------------------- Calls ---------------------------------- */
+
+interface CallRecord {
+  id: string;
+  callerId: string;
+  calleeId: string;
+  status: "ringing" | "active";
+}
+
+const calls = new Map<string, CallRecord>();
+const userCall = new Map<string, string>(); // userId -> callId (ringing or active)
+
+const callIdSchema = z.string().min(8).max(64);
+const callInviteSchema = z.object({ callId: callIdSchema, userId: z.string().min(1) });
+const callSignalSchema = z.object({
+  callId: callIdSchema,
+  type: z.enum(["offer", "answer", "ice", "busy", "end"]),
+  payload: z.unknown(),
+});
+
+function callPeer(call: CallRecord, userId: string): string | null {
+  if (call.callerId === userId) return call.calleeId;
+  if (call.calleeId === userId) return call.callerId;
+  return null;
+}
+
+function deleteCall(callId: string) {
+  const call = calls.get(callId);
+  if (!call) return null;
+  calls.delete(callId);
+  userCall.delete(call.callerId);
+  userCall.delete(call.calleeId);
+  return call;
+}
+
+function endCallFor(callId: string, reason: string, exceptUserId?: string) {
+  const call = deleteCall(callId);
+  if (!call || !io) return;
+  for (const uid of [call.callerId, call.calleeId]) {
+    if (uid !== exceptUserId) {
+      io.to(`user:${uid}`).emit(SOCKET_EVENTS.CALL_ENDED, { callId, reason });
+    }
+  }
+}
+
+async function onCallInvite(socket: Socket, payload: unknown, ack?: (r: Ack) => void) {
+  const parsed = callInviteSchema.safeParse(payload);
+  if (!parsed.success) return fail(ack, "Invalid payload");
+  const { callId, userId: calleeId } = parsed.data;
+  const callerId = socket.data.user.id as string;
+
+  if (callerId === calleeId) return fail(ack, "Cannot call yourself");
+  if (!mongoose.isValidObjectId(calleeId)) return fail(ack, "User not found");
+  if (calls.has(callId) || userCall.has(callerId)) return fail(ack, "You are already in a call");
+  if (userCall.has(calleeId)) {
+    emitToUser(callerId, SOCKET_EVENTS.CALL_BUSY, { callId });
+    return fail(ack, "User is busy");
+  }
+  const callee = await User.findById(calleeId).select("username");
+  if (!callee) return fail(ack, "User not found");
+  if (!(await areFriends(callerId, calleeId))) return fail(ack, "You can only call friends");
+
+  calls.set(callId, { id: callId, callerId, calleeId, status: "ringing" });
+  userCall.set(callerId, callId);
+  userCall.set(calleeId, callId);
+
+  // ring timeout — no answer in 45s counts as a missed call
+  setTimeout(() => {
+    const call = calls.get(callId);
+    if (call?.status === "ringing") endCallFor(callId, "missed");
+  }, 45_000);
+
+  emitToUser(calleeId, SOCKET_EVENTS.CALL_INCOMING, {
+    callId,
+    caller: { id: callerId, username: socket.data.user.username },
+  });
+  ack?.({ ok: true });
+}
+
+async function onCallAccept(socket: Socket, payload: unknown, ack?: (r: Ack) => void) {
+  const parsed = z.object({ callId: callIdSchema }).safeParse(payload);
+  if (!parsed.success) return fail(ack, "Invalid payload");
+  const { callId } = parsed.data;
+  const userId = socket.data.user.id as string;
+  const call = calls.get(callId);
+  if (!call || call.calleeId !== userId || call.status !== "ringing") {
+    return fail(ack, "Call not found");
+  }
+  call.status = "active";
+  emitToUser(call.callerId, SOCKET_EVENTS.CALL_ACCEPTED, { callId });
+  ack?.({ ok: true });
+}
+
+async function onCallReject(socket: Socket, payload: unknown, ack?: (r: Ack) => void) {
+  const parsed = z.object({ callId: callIdSchema }).safeParse(payload);
+  if (!parsed.success) return fail(ack, "Invalid payload");
+  const { callId } = parsed.data;
+  const userId = socket.data.user.id as string;
+  const call = calls.get(callId);
+  if (!call || call.calleeId !== userId || call.status !== "ringing") {
+    return fail(ack, "Call not found");
+  }
+  deleteCall(callId);
+  emitToUser(call.callerId, SOCKET_EVENTS.CALL_REJECTED, { callId });
+  ack?.({ ok: true });
+}
+
+async function onCallEnd(socket: Socket, payload: unknown, ack?: (r: Ack) => void) {
+  const parsed = z.object({ callId: callIdSchema, reason: z.string().max(64).optional() }).safeParse(payload);
+  if (!parsed.success) return fail(ack, "Invalid payload");
+  const { callId, reason } = parsed.data;
+  const userId = socket.data.user.id as string;
+  const call = calls.get(callId);
+  if (!call || !callPeer(call, userId)) return fail(ack, "Call not found");
+  endCallFor(callId, reason ?? "ended", userId);
+  ack?.({ ok: true });
+}
+
+async function onCallSignal(socket: Socket, payload: unknown, ack?: (r: Ack) => void) {
+  const parsed = callSignalSchema.safeParse(payload);
+  if (!parsed.success) return fail(ack, "Invalid payload");
+  const { callId, type, payload: signalPayload } = parsed.data;
+  const userId = socket.data.user.id as string;
+  const call = calls.get(callId);
+  const peerId = call ? callPeer(call, userId) : null;
+  if (!call || !peerId) return fail(ack, "Call not found");
+  emitToUser(peerId, SOCKET_EVENTS.CALL_SIGNAL, { callId, from: userId, type, payload: signalPayload });
+  ack?.({ ok: true });
+}
+
+/** End any call a user is part of (called when their last socket disconnects). */
+export function endCallsForUser(userId: string, reason = "disconnected") {
+  const callId = userCall.get(userId);
+  if (callId) endCallFor(callId, reason);
+}
+
 /* --------------------------------- Helpers --------------------------------- */
 
 function fail(ack: ((r: Ack) => void) | undefined, error: string) {
@@ -107,8 +255,18 @@ async function isParticipant(conversationId: string, userId: string) {
   return (await canAccessConversation(convo, userId)) ? convo : null;
 }
 
+/** Emit an event to a user's personal room (delivered to all their sockets). */
+export function emitToUser(userId: string, event: string, payload: unknown) {
+  io?.to(`user:${userId}`).emit(event, payload);
+}
+
+/** Force all of a user's sockets out of a conversation room (membership revoked). */
+export function ejectFromConversationRoom(userId: string, conversationId: string) {
+  io?.in(`user:${userId}`).socketsLeave(`conv:${conversationId}`);
+}
+
 /** Emit an event to every recipient's personal room (works even if they haven't opened the conv view). */
-async function emitToConversation(
+export async function emitToConversation(
   conversationId: string,
   event: string,
   payload: unknown
@@ -153,11 +311,25 @@ async function onMessageSend(
 ) {
   const parsed = sendMessageSchema.safeParse(payload);
   if (!parsed.success) return fail(ack, "Invalid payload");
-  const { conversationId, content, replyToId, messageType } = parsed.data;
+  const { conversationId, content, replyToId, messageType, attachments } = parsed.data;
   const userId = socket.data.user.id as string;
 
   const convo = await isParticipant(conversationId, userId);
   if (!convo) return fail(ack, "Conversation not found");
+
+  // DM/group conversations are disabled while either side has blocked the other
+  if (convo.type !== "channel") {
+    const others = convo.participants.filter((p) => p.toString() !== userId);
+    for (const other of others) {
+      const blocked = await Block.exists({
+        $or: [
+          { blockerId: userId, blockedId: other },
+          { blockerId: other, blockedId: userId },
+        ],
+      });
+      if (blocked) return fail(ack, "Cannot message this user");
+    }
+  }
 
   let replyTo: mongoose.Types.ObjectId | null = null;
   if (replyToId) {
@@ -173,6 +345,7 @@ async function onMessageSend(
     content,
     messageType,
     replyTo,
+    attachments: attachments ?? [],
     readBy: [new mongoose.Types.ObjectId(userId)],
   });
 
@@ -435,6 +608,11 @@ export function initSocket(httpServer: HttpServer): Server {
     socket.on(SOCKET_EVENTS.MESSAGE_REACT, guard(onReact)(socket));
     socket.on(SOCKET_EVENTS.MESSAGE_READ, guard(onRead)(socket));
     socket.on(SOCKET_EVENTS.CONVERSATION_OPEN, guard(onConversationOpen)(socket));
+    socket.on(SOCKET_EVENTS.CALL_INVITE, guard(onCallInvite)(socket));
+    socket.on(SOCKET_EVENTS.CALL_ACCEPT, guard(onCallAccept)(socket));
+    socket.on(SOCKET_EVENTS.CALL_REJECT, guard(onCallReject)(socket));
+    socket.on(SOCKET_EVENTS.CALL_END, guard(onCallEnd)(socket));
+    socket.on(SOCKET_EVENTS.CALL_SIGNAL, guard(onCallSignal)(socket));
 
     socket.on("disconnect", () => {
       void handleDisconnect(socket).catch((err) => console.error("Disconnect error:", err));
@@ -453,6 +631,7 @@ export function initSocket(httpServer: HttpServer): Server {
     if (fullyOffline) {
       await User.updateOne({ _id: userId }, { status: "offline", lastSeen: new Date() });
       void emitPresence(userId, false);
+      endCallsForUser(userId, "disconnected");
     }
   }
 

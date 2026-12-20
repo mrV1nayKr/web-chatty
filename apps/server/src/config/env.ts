@@ -10,6 +10,11 @@ const envSchema = z.object({
   SUPABASE_URL: z.string().url("SUPABASE_URL must be a valid URL"),
   SUPABASE_JWT_SECRET: z.string().optional(),
   CLIENT_ORIGIN: z.string().default("http://localhost:3000"),
+  // WebRTC TURN server (optional). Provide a coturn/managed TURN URL + credentials.
+  // Credentials are only served to authenticated users via /api/calls/ice-servers.
+  TURN_URLS: z.string().optional(), // comma-separated turn:/turns: URLs
+  TURN_USERNAME: z.string().optional(),
+  TURN_CREDENTIAL: z.string().optional(),
   COOKIE_SECURE: z
     .enum(["true", "false"])
     .default("false")
@@ -29,5 +34,8 @@ export const env = {
   supabaseUrl: parsed.data.SUPABASE_URL.replace(/\/+$/, ""),
   supabaseJwtSecret: parsed.data.SUPABASE_JWT_SECRET,
   clientOrigins: parsed.data.CLIENT_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean),
+  turnUrls: parsed.data.TURN_URLS?.split(",").map((u) => u.trim()).filter(Boolean) ?? [],
+  turnUsername: parsed.data.TURN_USERNAME,
+  turnCredential: parsed.data.TURN_CREDENTIAL,
   cookieSecure: parsed.data.COOKIE_SECURE,
 } as const;

@@ -1,7 +1,8 @@
 import axios from "axios";
 import { getSupabase } from "@/lib/supabase";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+export const SERVER_URL = API_URL; // origin serving /uploads static files
 
 export const api = axios.create({
   baseURL: `${API_URL}/api`,

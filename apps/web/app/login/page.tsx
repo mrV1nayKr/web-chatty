@@ -6,6 +6,7 @@ import { useAuthStore } from "@/store/auth";
 import { AuthCard, AuthFooter, AuthLink } from "@/components/auth/AuthCard";
 import { OAuthButtons } from "@/components/auth/OAuthButtons";
 import { Input } from "@/components/ui/Input";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 import { Button } from "@/components/ui/Button";
 
 export default function LoginPage() {
@@ -40,9 +41,9 @@ export default function LoginPage() {
         </div>
         <div>
           <label className="mb-1 block text-sm text-zinc-400">Password</label>
-          <Input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
+          <PasswordInput required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
         </div>
-        {error && <p className="text-sm text-red-400">{error}</p>}
+        {error && <p className="text-sm text-zinc-300">{error}</p>}
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? "Logging in…" : "Log in"}
         </Button>

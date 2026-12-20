@@ -30,7 +30,7 @@ export default function ForgotPasswordPage() {
   return (
     <AuthCard title="Forgot password" subtitle="We'll email you a reset link">
       {sent ? (
-        <p className="text-sm text-green-400">
+        <p className="text-sm text-zinc-300">
           If an account exists for {email}, a password reset link is on its way.
         </p>
       ) : (
@@ -39,7 +39,7 @@ export default function ForgotPasswordPage() {
             <label className="mb-1 block text-sm text-zinc-400">Email</label>
             <Input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
           </div>
-          {error && <p className="text-sm text-red-400">{error}</p>}
+          {error && <p className="text-sm text-zinc-300">{error}</p>}
           <Button type="submit" className="w-full" disabled={loading}>
             {loading ? "Sending…" : "Send reset link"}
           </Button>

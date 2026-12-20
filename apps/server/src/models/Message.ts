@@ -1,5 +1,5 @@
 import mongoose, { Schema, type Document, type Model, type Types } from "mongoose";
-import type { MessageType } from "@chatty/shared";
+import type { Attachment, MessageType } from "@chatty/shared";
 
 export interface IReaction {
   emoji: string;
@@ -13,6 +13,7 @@ export interface IMessage extends Document {
   messageType: MessageType;
   replyTo?: Types.ObjectId | null;
   reactions: IReaction[];
+  attachments: Attachment[];
   isEdited: boolean;
   readBy: Types.ObjectId[];
   createdAt: Date;
@@ -31,10 +32,22 @@ const messageSchema = new Schema<IMessage>(
   {
     conversationId: { type: Schema.Types.ObjectId, ref: "Conversation", required: true, index: true },
     senderId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
-    content: { type: String, required: true, trim: true, maxlength: 4000 },
+    content: { type: String, trim: true, maxlength: 4000, default: "" },
     messageType: { type: String, enum: ["text", "image", "system"], default: "text" },
     replyTo: { type: Schema.Types.ObjectId, ref: "Message", default: null },
     reactions: { type: [reactionSchema], default: [] },
+    attachments: {
+      type: [
+        {
+          url: { type: String, required: true },
+          name: { type: String, required: true },
+          mimeType: { type: String, required: true },
+          size: { type: Number, required: true },
+          _id: false,
+        },
+      ],
+      default: [],
+    },
     isEdited: { type: Boolean, default: false },
     readBy: [{ type: Schema.Types.ObjectId, ref: "User" }],
   },

@@ -120,7 +120,32 @@ const meA = await api("/auth/me", { token: tokenA });
 check("GET /auth/me provisions mongo user", meA.status === 200 && !!meA.json?.user?.id, JSON.stringify(meA.json));
 
 const search = await api(`/users/search?q=${encodeURIComponent(users.b.username)}`, { token: tokenA });
-const bobMongoId = search.json.users[0].id;
+const bobResult = search.json.users.find((u) => u.username === users.b.username);
+check("user search returns relation", bobResult?.relation === "none", JSON.stringify(bobResult?.relation));
+const bobMongoId = bobResult.id;
+
+// --- friend request flow (required before DM) ---
+const selfReq = await api(`/friends/request/${meA.json.user.id}`, { method: "POST", token: tokenA });
+check("friend request to self rejected", selfReq.status === 400);
+
+const dupCheck = await api(`/friends/request/${bobMongoId}`, { method: "POST", token: tokenA });
+check("first friend request accepted", dupCheck.status === 201, JSON.stringify(dupCheck.json));
+const dupReq = await api(`/friends/request/${bobMongoId}`, { method: "POST", token: tokenA });
+check("duplicate friend request rejected", dupReq.status === 409);
+
+const dmBeforeFriend = await api("/conversations/dm", { method: "POST", body: { userId: bobMongoId }, token: tokenA });
+check("DM blocked before friendship", dmBeforeFriend.status === 403);
+
+const incoming = await api("/friends/requests", { token: tokenB });
+const requestId = incoming.json.requests[0]?.id;
+check("recipient sees incoming request", !!requestId);
+const accept = await api(`/friends/accept/${requestId}`, { method: "POST", token: tokenB });
+check("friend request accepted", accept.status === 200);
+
+const friendsA = await api("/friends", { token: tokenA });
+check("friends list contains bob", friendsA.json.friends?.some((f) => f.user.id === bobMongoId));
+
+// --- open DM ---
 const dm = await api("/conversations/dm", { method: "POST", body: { userId: bobMongoId }, token: tokenA });
 const convId = dm.json.conversation.id;
 check("DM conversation created via REST", !!convId);
@@ -186,6 +211,16 @@ check("message history endpoint works", hist.status === 200 && Array.isArray(his
 
 const fakeConv = await api(`/conversations/000000000000000000000000/messages`, { token: tokenA });
 check("nonexistent conversation 404", fakeConv.status === 404);
+
+// --- block enforcement ---
+const block = await api(`/users/block/${bobMongoId}`, { method: "POST", token: tokenA });
+check("block user succeeds", block.status === 201);
+const friendsAfterBlock = await api("/friends", { token: tokenA });
+check("block removes friendship", !friendsAfterBlock.json.friends?.some((f) => f.user.id === bobMongoId));
+const blockedSend = await emitAck(sockB, "message:send", { conversationId: convId, content: "still there?" });
+check("blocked user cannot send DM", blockedSend.ok === false, JSON.stringify(blockedSend));
+const unblock = await api(`/users/block/${bobMongoId}`, { method: "DELETE", token: tokenA });
+check("unblock user succeeds", unblock.status === 200);
 
 sockA.close();
 sockB.close();

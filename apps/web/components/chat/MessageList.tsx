@@ -4,11 +4,21 @@ import { useRef, useState } from "react";
 import type { Message, PublicUser } from "@chatty/shared";
 import { useChatStore } from "@/store/chat";
 import { useAuthStore } from "@/store/auth";
+import { SERVER_URL } from "@/lib/api";
+import { VoiceMessage } from "@/components/chat/VoiceMessage";
+import { Reply, Pencil, Trash2, Paperclip } from "lucide-react";
 
 const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+const EMPTY_MESSAGES: Message[] = [];
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function MessageList({ conversationId }: { conversationId: string }) {
-  const messages = useChatStore((s) => s.messages[conversationId] ?? []);
+  const messages = useChatStore((s) => s.messages[conversationId]) ?? EMPTY_MESSAGES;
   const hasMore = useChatStore((s) => s.hasMore[conversationId]);
   const loading = useChatStore((s) => s.loadingMessages[conversationId]);
   const loadOlderMessages = useChatStore((s) => s.loadOlderMessages);
@@ -40,7 +50,7 @@ export function MessageList({ conversationId }: { conversationId: string }) {
 
 function MessageItem({ message: m }: { message: Message }) {
   const meId = useAuthStore((s) => s.user?.id ?? "");
-  const messages = useChatStore((s) => s.messages[m.conversationId] ?? []);
+  const messages = useChatStore((s) => s.messages[m.conversationId]) ?? EMPTY_MESSAGES;
   const replyToMessage = useChatStore((s) => s.replyTo);
   const setReplyTo = useChatStore((s) => s.setReplyTo);
   const editMessage = useChatStore((s) => s.editMessage);
@@ -72,7 +82,7 @@ function MessageItem({ message: m }: { message: Message }) {
             {new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </span>
           {m.isEdited && <span className="text-xs text-zinc-600">(edited)</span>}
-          {isOwn && m.readBy.length > 1 && <span className="text-xs text-sky-400">Seen</span>}
+          {isOwn && m.readBy.length > 1 && <span className="text-xs text-zinc-300">Seen</span>}
         </div>
 
         {replied && (
@@ -94,7 +104,7 @@ function MessageItem({ message: m }: { message: Message }) {
               }}
               className="flex-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm"
             />
-            <button onClick={() => void saveEdit()} className="text-xs text-brand-400 hover:underline">
+            <button onClick={() => void saveEdit()} className="text-xs text-zinc-200 hover:underline">
               Save
             </button>
             <button onClick={() => setEditing(false)} className="text-xs text-zinc-500 hover:underline">
@@ -102,7 +112,40 @@ function MessageItem({ message: m }: { message: Message }) {
             </button>
           </div>
         ) : (
-          <p className="whitespace-pre-wrap break-words text-sm text-zinc-200">{m.content}</p>
+          <>
+            {m.content && <p className="whitespace-pre-wrap break-words text-sm text-zinc-200">{m.content}</p>}
+            {m.attachments.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-2">
+                {m.attachments.map((a) =>
+                  a.mimeType.startsWith("audio/") ? (
+                    <VoiceMessage key={a.url} url={a.url} />
+                  ) : a.mimeType.startsWith("image/") ? (
+                    <a
+                      key={a.url}
+                      href={`${SERVER_URL}${a.url}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="block overflow-hidden rounded-lg border border-zinc-700"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={`${SERVER_URL}${a.url}`} alt={a.name} className="max-h-64 max-w-xs object-cover" />
+                    </a>
+                  ) : (
+                    <a
+                      key={a.url}
+                      href={`${SERVER_URL}${a.url}`}
+                      download={a.name}
+                      className="flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-800/60 px-3 py-2 text-xs text-zinc-200 hover:border-zinc-500"
+                    >
+                      <Paperclip className="h-4 w-4" />
+                      <span className="max-w-40 truncate">{a.name}</span>
+                      <span className="text-zinc-500">{formatBytes(a.size)}</span>
+                    </a>
+                  )
+                )}
+              </div>
+            )}
+          </>
         )}
 
         {m.reactions.length > 0 && (
@@ -113,7 +156,7 @@ function MessageItem({ message: m }: { message: Message }) {
                 onClick={() => void toggleReaction(m.id, r.emoji)}
                 className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${
                   r.userIds.includes(meId)
-                    ? "border-brand-500 bg-brand-500/20 text-brand-300"
+                    ? "border-zinc-400 bg-white/10 text-zinc-100"
                     : "border-zinc-700 bg-zinc-800 text-zinc-300 hover:border-zinc-500"
                 }`}
               >
@@ -145,7 +188,7 @@ function MessageItem({ message: m }: { message: Message }) {
             className="rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-white"
             title="Reply"
           >
-            ↩
+            <Reply className="h-3.5 w-3.5" />
           </button>
           {isOwn && (
             <>
@@ -157,16 +200,16 @@ function MessageItem({ message: m }: { message: Message }) {
                 className="rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-white"
                 title="Edit"
               >
-                ✎
+                <Pencil className="h-3.5 w-3.5" />
               </button>
               <button
                 onClick={() => {
                   if (confirm("Delete this message?")) void deleteMessage(m.id);
                 }}
-                className="rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-red-400"
+                className="rounded px-1.5 py-0.5 text-xs text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
                 title="Delete"
               >
-                🗑
+                <Trash2 className="h-3.5 w-3.5" />
               </button>
             </>
           )}

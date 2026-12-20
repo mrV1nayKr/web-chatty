@@ -5,8 +5,9 @@ import type { Socket } from "socket.io-client";
 import {
   SOCKET_EVENTS,
   type Ack,
+  type Attachment,
   type Message,
-  type PublicUser,
+  type UserSearchResult,
   type UserStatus,
 } from "@chatty/shared";
 import { api } from "@/lib/api";
@@ -29,14 +30,21 @@ interface ChatState {
   loadConversations: () => Promise<void>;
   selectConversation: (id: string | null) => Promise<void>;
   loadOlderMessages: (conversationId: string) => Promise<void>;
-  sendMessage: (content: string, replyToId?: string) => Promise<void>;
+  sendMessage: (content: string, replyToId?: string, attachments?: Attachment[]) => Promise<void>;
   editMessage: (messageId: string, content: string) => Promise<void>;
   deleteMessage: (messageId: string) => Promise<void>;
   toggleReaction: (messageId: string, emoji: string) => Promise<void>;
   emitTyping: (isTyping: boolean) => void;
   openDmWith: (userId: string) => Promise<ConversationDTO>;
+  createGroup: (input: { name: string; memberIds: string[]; avatar?: string }) => Promise<ConversationDTO>;
+  updateGroup: (id: string, patch: { name?: string; avatar?: string | null }) => Promise<ConversationDTO>;
+  addGroupMembers: (id: string, userIds: string[]) => Promise<ConversationDTO>;
+  removeGroupMember: (id: string, userId: string) => Promise<ConversationDTO>;
+  leaveGroup: (id: string) => Promise<ConversationDTO>;
+  setGroupAdmin: (id: string, userId: string, isAdmin: boolean) => Promise<ConversationDTO>;
+  transferGroupOwnership: (id: string, userId: string) => Promise<ConversationDTO>;
   registerConversation: (convo: ConversationDTO) => void;
-  searchUsers: (q: string) => Promise<PublicUser[]>;
+  searchUsers: (q: string) => Promise<UserSearchResult[]>;
 
   // internal, used by socket bindings
   _setSocketConnected: (v: boolean) => void;
@@ -47,6 +55,8 @@ interface ChatState {
   _setTyping: (conversationId: string, user: TypingUser, isTyping: boolean) => void;
   _setPresence: (userId: string, info: PresenceInfo) => void;
   _markConversationRead: (conversationId: string, userId: string, upToMessageId?: string | null) => void;
+  _upsertConversation: (convo: ConversationDTO) => void;
+  _removeConversation: (id: string) => void;
 }
 
 const emitWithAck = <T extends object>(
@@ -82,7 +92,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   selectConversation: async (id) => {
-    set({ activeConversationId: id, replyTo: null });
+    set((s) => ({
+      activeConversationId: id,
+      replyTo: null,
+      conversations: id
+        ? s.conversations.map((c) => (c.id === id ? { ...c, unreadCount: 0 } : c))
+        : s.conversations,
+    }));
     if (!id) return;
     const socket = getSocket();
     if (socket.connected) {
@@ -128,15 +144,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
   },
 
-  sendMessage: async (content, replyToId) => {
+  sendMessage: async (content, replyToId, attachments) => {
     const id = get().activeConversationId;
-    if (!id || !content.trim()) return;
+    if (!id || (!content.trim() && !attachments?.length)) return;
     const socket = getSocket();
     const res = await emitWithAck<{ message: Message }>(socket, SOCKET_EVENTS.MESSAGE_SEND, {
       conversationId: id,
       content: content.trim(),
       replyToId,
       messageType: "text",
+      attachments,
     });
     if (res.message && !get().messages[id]?.some((m) => m.id === res.message.id)) {
       get()._appendMessage(res.message);
@@ -204,12 +221,61 @@ export const useChatStore = create<ChatState>((set, get) => ({
   registerConversation: (convo) =>
     set((s) => ({
       conversations: s.conversations.some((c) => c.id === convo.id)
-        ? s.conversations
+        ? s.conversations.map((c) => (c.id === convo.id ? { ...c, ...convo } : c))
         : [...s.conversations, convo],
     })),
 
+  createGroup: async ({ name, memberIds, avatar }) => {
+    const { data } = await api.post<{ conversation: ConversationDTO }>("/groups", {
+      name,
+      memberIds,
+      avatar,
+    });
+    const convo = data.conversation;
+    get()._upsertConversation(convo);
+    await get().selectConversation(convo.id);
+    return convo;
+  },
+
+  updateGroup: async (id, patch) => {
+    const { data } = await api.patch<{ conversation: ConversationDTO }>(`/groups/${id}`, patch);
+    get()._upsertConversation(data.conversation);
+    return data.conversation;
+  },
+
+  addGroupMembers: async (id, userIds) => {
+    const { data } = await api.post<{ conversation: ConversationDTO }>(`/groups/${id}/members`, { userIds });
+    get()._upsertConversation(data.conversation);
+    return data.conversation;
+  },
+
+  removeGroupMember: async (id, userId) => {
+    const { data } = await api.delete<{ conversation: ConversationDTO }>(`/groups/${id}/members/${userId}`);
+    get()._upsertConversation(data.conversation);
+    return data.conversation;
+  },
+
+  leaveGroup: async (id) => {
+    const { data } = await api.post<{ conversation: ConversationDTO }>(`/groups/${id}/leave`);
+    // leaver is no longer a participant — drop it locally (socket push confirms for other clients)
+    get()._removeConversation(id);
+    return data.conversation;
+  },
+
+  setGroupAdmin: async (id, userId, isAdmin) => {
+    const { data } = await api.post<{ conversation: ConversationDTO }>(`/groups/${id}/admins/${userId}`, { isAdmin });
+    get()._upsertConversation(data.conversation);
+    return data.conversation;
+  },
+
+  transferGroupOwnership: async (id, userId) => {
+    const { data } = await api.post<{ conversation: ConversationDTO }>(`/groups/${id}/transfer`, { userId });
+    get()._upsertConversation(data.conversation);
+    return data.conversation;
+  },
+
   searchUsers: async (q) => {
-    const { data } = await api.get<{ users: PublicUser[] }>("/users/search", { params: { q } });
+    const { data } = await api.get<{ users: UserSearchResult[] }>("/users/search", { params: { q } });
     return data.users;
   },
 
@@ -223,6 +289,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         c.id === m.conversationId
           ? {
               ...c,
+              unreadCount:
+                c.id === s.activeConversationId ? 0 : (c.unreadCount ?? 0) + (m.senderId === useAuthStore.getState().user?.id ? 0 : 1),
               lastMessage: {
                 id: m.id,
                 content: m.content,
@@ -289,6 +357,29 @@ export const useChatStore = create<ChatState>((set, get) => ({
       })),
     })),
 
+  _upsertConversation: (convo) =>
+    set((s) => ({
+      conversations: s.conversations.some((c) => c.id === convo.id)
+        ? s.conversations.map((c) =>
+            c.id === convo.id
+              ? {
+                  ...c,
+                  ...convo,
+                  unreadCount: c.unreadCount, // keep local unread count
+                  lastMessage: convo.lastMessage ?? c.lastMessage,
+                }
+              : c
+          )
+        : [convo, ...s.conversations],
+    })),
+
+  _removeConversation: (id) =>
+    set((s) => ({
+      conversations: s.conversations.filter((c) => c.id !== id),
+      activeConversationId: s.activeConversationId === id ? null : s.activeConversationId,
+      messages: Object.fromEntries(Object.entries(s.messages).filter(([k]) => k !== id)),
+    })),
+
   _markConversationRead: (conversationId, userId, upToMessageId) =>
     set((s) => {
       const list = s.messages[conversationId] ?? [];
@@ -341,4 +432,21 @@ export function bindChatSocketEvents(socket: Socket) {
       store.getState()._markConversationRead(conversationId, userId, messageId);
     }
   );
+
+  // group membership/metadata changed — upsert, or drop if we were removed
+  socket.on(SOCKET_EVENTS.CONVERSATION_UPDATED, (convo: ConversationDTO) => {
+    const me = useAuthStore.getState().user;
+    const isMember = convo.type === "channel" || convo.participants.some((p) => p.id === me?.id);
+    if (!isMember) {
+      // server ejects our sockets from the conv room on removal — just drop it locally
+      store.getState()._removeConversation(convo.id);
+    } else {
+      store.getState()._upsertConversation(convo);
+    }
+  });
+  // member events carry the fresh conversation too — refresh happens via CONVERSATION_UPDATED,
+  // these handlers exist for future toast/notification UI
+  socket.on(SOCKET_EVENTS.GROUP_MEMBER_ADDED, () => {});
+  socket.on(SOCKET_EVENTS.GROUP_MEMBER_REMOVED, () => {});
+  socket.on(SOCKET_EVENTS.GROUP_MEMBER_LEFT, () => {});
 }

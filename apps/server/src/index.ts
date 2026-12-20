@@ -7,6 +7,11 @@ import { authRouter } from "./routes/auth.js";
 import { conversationRouter } from "./routes/conversations.js";
 import { userRouter } from "./routes/users.js";
 import { serversRouter } from "./routes/servers.js";
+import { friendsRouter } from "./routes/friends.js";
+import { messagesRouter } from "./routes/messages.js";
+import { uploadRouter, UPLOAD_DIR } from "./routes/upload.js";
+import { callsRouter } from "./routes/calls.js";
+import { groupsRouter } from "./routes/groups.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { initSocket } from "./sockets/index.js";
 
@@ -29,6 +34,12 @@ async function main() {
   app.use("/api/conversations", conversationRouter);
   app.use("/api/users", userRouter);
   app.use("/api/servers", serversRouter);
+  app.use("/api/friends", friendsRouter);
+  app.use("/api/messages", messagesRouter);
+  app.use("/api/upload", uploadRouter);
+  app.use("/api/calls", callsRouter);
+  app.use("/api/groups", groupsRouter);
+  app.use("/uploads", express.static(UPLOAD_DIR));
 
   app.use((_req, res) => res.status(404).json({ error: "Not found" }));
   app.use(errorHandler);

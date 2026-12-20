@@ -5,6 +5,8 @@ import { Conversation } from "../models/Conversation.js";
 import { Message } from "../models/Message.js";
 import { User } from "../models/User.js";
 import { ServerMember } from "../models/ServerMember.js";
+import { Block } from "../models/Block.js";
+import { areFriends, isBlockedEitherWay } from "../services/friendService.js";
 import { notFound, forbidden } from "../utils/errors.js";
 import type { AuthedRequest } from "../middleware/auth.js";
 
@@ -24,6 +26,65 @@ const openDmSchema = z.object({
   userId: z.string().min(1),
 });
 
+interface PopulatedParticipant {
+  _id: mongoose.Types.ObjectId;
+  username: string;
+  avatar?: string | null;
+  status: string;
+  lastSeen?: Date;
+}
+
+interface ConversationDoc {
+  _id: mongoose.Types.ObjectId;
+  type: string;
+  name?: string;
+  avatar?: string | null;
+  ownerId?: mongoose.Types.ObjectId | null;
+  admins?: mongoose.Types.ObjectId[];
+  participants: PopulatedParticipant[];
+  lastMessage?: unknown;
+  updatedAt: Date;
+  createdAt: Date;
+}
+
+/** Serialize a conversation for API/socket payloads (group fields included for type 'group'). */
+export function serializeConversation(c: ConversationDoc, unreadCount = 0) {
+  const lastMsg = c.lastMessage as unknown as {
+    _id: mongoose.Types.ObjectId;
+    content: string;
+    createdAt: Date;
+    senderId?: { username: string };
+  } | null;
+  const isGroup = c.type === "group";
+  return {
+    id: c._id.toString(),
+    type: c.type,
+    name: isGroup ? c.name ?? null : null,
+    avatar: isGroup ? c.avatar ?? null : null,
+    ownerId: isGroup && c.ownerId ? c.ownerId.toString() : null,
+    admins: isGroup ? (c.admins ?? []).map((a) => a.toString()) : [],
+    memberCount: isGroup ? c.participants.length : undefined,
+    participants: c.participants.map((p) => ({
+      id: p._id.toString(),
+      username: p.username,
+      avatar: p.avatar ?? null,
+      status: p.status,
+      lastSeen: p.lastSeen?.toISOString(),
+    })),
+    unreadCount,
+    lastMessage: lastMsg
+      ? {
+          id: lastMsg._id.toString(),
+          content: lastMsg.content,
+          createdAt: lastMsg.createdAt.toISOString(),
+          senderUsername: lastMsg.senderId?.username,
+        }
+      : null,
+    updatedAt: c.updatedAt.toISOString(),
+    createdAt: c.createdAt.toISOString(),
+  };
+}
+
 export async function listConversations(req: AuthedRequest, res: Response) {
   const userId = new mongoose.Types.ObjectId(req.userDoc!._id.toString());
   const convos = await Conversation.find({ participants: userId })
@@ -35,43 +96,25 @@ export async function listConversations(req: AuthedRequest, res: Response) {
       populate: { path: "senderId", select: "username avatar" },
     });
 
-  const result = await Promise.all(
-    convos.map(async (c) => {
-      const lastMsg = c.lastMessage as unknown as {
-        _id: mongoose.Types.ObjectId;
-        content: string;
-        createdAt: Date;
-        senderId?: { username: string };
-      } | null;
-      return {
-        id: c._id.toString(),
-        type: c.type,
-        participants: (
-          c.participants as unknown as {
-            _id: mongoose.Types.ObjectId;
-            username: string;
-            avatar?: string | null;
-            status: string;
-            lastSeen?: Date;
-          }[]
-        ).map((p) => ({
-          id: p._id.toString(),
-          username: p.username,
-          avatar: p.avatar ?? null,
-          status: p.status,
-          lastSeen: p.lastSeen?.toISOString(),
-        })),
-        lastMessage: lastMsg
-          ? {
-              id: lastMsg._id.toString(),
-              content: lastMsg.content,
-              createdAt: lastMsg.createdAt.toISOString(),
-              senderUsername: lastMsg.senderId?.username,
-            }
-          : null,
-        updatedAt: c.updatedAt.toISOString(),
-      };
-    })
+  // unread counts: messages not read by me and not sent by me, grouped per conversation
+  const meId = req.userDoc!._id;
+  const convoIds = convos.map((c) => c._id);
+  const unreadAgg = convoIds.length
+    ? await Message.aggregate([
+        {
+          $match: {
+            conversationId: { $in: convoIds },
+            senderId: { $ne: meId },
+            readBy: { $nin: [meId] },
+          },
+        },
+        { $group: { _id: "$conversationId", count: { $sum: 1 } } },
+      ])
+    : [];
+  const unreadMap = new Map(unreadAgg.map((r) => [r._id.toString(), r.count as number]));
+
+  const result = convos.map((c) =>
+    serializeConversation(c as unknown as ConversationDoc, unreadMap.get(c._id.toString()) ?? 0)
   );
   res.json({ conversations: result });
 }
@@ -86,14 +129,34 @@ export async function openDm(req: AuthedRequest, res: Response) {
   const [a, b] = [req.userDoc!._id.toString(), userId].sort();
   const dmKey = `${a}_${b}`;
 
-  let convo = await Conversation.findOne({ type: "dm", dmKey }).populate("participants");
+  let convo = await Conversation.findOne({ type: "dm", dmKey });
+
   if (!convo) {
+    // New DMs require an accepted friendship and no active block.
+    if (!(await areFriends(req.userDoc!._id.toString(), userId))) {
+      throw forbidden("You can only message accepted friends");
+    }
+    if (await isBlockedEitherWay(req.userDoc!._id.toString(), userId)) {
+      throw forbidden("Cannot message this user");
+    }
     convo = await Conversation.create({
       type: "dm",
       participants: [req.userDoc!._id.toString(), userId],
       dmKey,
-    }).then((c) => c.populate("participants"));
+    });
+  } else {
+    // Existing DMs stay usable unless a block was placed since.
+    if (await Block.exists({
+      $or: [
+        { blockerId: req.userDoc!._id, blockedId: userId },
+        { blockerId: userId, blockedId: req.userDoc!._id },
+      ],
+    })) {
+      throw forbidden("Cannot message this user");
+    }
   }
+
+  await convo.populate("participants");
 
   const c = convo!;
   res.status(200).json({
@@ -152,6 +215,7 @@ export function serializeMessage(m: {
   messageType: string;
   replyTo?: unknown;
   reactions: { emoji: string; userIds: { toString(): string }[] }[];
+  attachments?: { url: string; name: string; mimeType: string; size: number }[];
   isEdited: boolean;
   readBy: mongoose.Types.ObjectId[];
   createdAt: Date;
@@ -171,6 +235,12 @@ export function serializeMessage(m: {
     reactions: m.reactions.map((r) => ({
       emoji: r.emoji,
       userIds: r.userIds.map((u) => u.toString()),
+    })),
+    attachments: (m.attachments ?? []).map((a) => ({
+      url: a.url,
+      name: a.name,
+      mimeType: a.mimeType,
+      size: a.size,
     })),
     isEdited: m.isEdited,
     readBy: m.readBy.map((u) => u.toString()),

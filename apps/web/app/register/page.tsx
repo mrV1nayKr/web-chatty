@@ -7,6 +7,7 @@ import { AuthCard, AuthFooter, AuthLink } from "@/components/auth/AuthCard";
 import { OAuthButtons } from "@/components/auth/OAuthButtons";
 import { getSupabase } from "@/lib/supabase";
 import { Input } from "@/components/ui/Input";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 import { Button } from "@/components/ui/Button";
 
 export default function RegisterPage() {
@@ -49,10 +50,10 @@ export default function RegisterPage() {
         </div>
         <div>
           <label className="mb-1 block text-sm text-zinc-400">Password</label>
-          <Input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" />
+          <PasswordInput required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" />
         </div>
-        {error && <p className="text-sm text-red-400">{error}</p>}
-        {notice && <p className="text-sm text-green-400">{notice}</p>}
+        {error && <p className="text-sm text-zinc-300">{error}</p>}
+        {notice && <p className="text-sm text-zinc-300">{notice}</p>}
         <Button type="submit" className="w-full" disabled={loading}>
           {loading ? "Creating account…" : "Sign up"}
         </Button>

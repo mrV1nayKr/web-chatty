@@ -93,7 +93,7 @@ function daysAgo(n: number, hourOffset = 0) {
 }
 
 async function main() {
-  await mongoose.connect(uri);
+  await mongoose.connect(uri!);
   console.log(`Connected to ${mongoose.connection.host}/${mongoose.connection.name}`);
 
   const existing = await User.countDocuments({ email: new RegExp(DEMO_EMAIL_DOMAIN.replace("@", "@")) });

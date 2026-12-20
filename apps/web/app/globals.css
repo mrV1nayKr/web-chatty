@@ -7,5 +7,37 @@
 }
 
 body {
-  @apply bg-zinc-950 text-zinc-100 antialiased;
+  @apply bg-[#0A0A0A] text-white antialiased;
+}
+
+::selection {
+  @apply bg-white/20;
+}
+
+/* Monochrome scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #333333 transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  @apply rounded-full bg-[#333333];
+}
+*::-webkit-scrollbar-thumb:hover {
+  @apply bg-[#4d4d4d];
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Consistent keyboard focus indicator */
+:focus-visible {
+  @apply outline-none ring-2 ring-white/70 ring-offset-2 ring-offset-[#0A0A0A];
+}
+input:focus-visible,
+textarea:focus-visible {
+  @apply ring-0;
 }

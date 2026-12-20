@@ -20,7 +20,7 @@ export interface AuthUser extends PublicUser {
 
 /* ------------------------------ Conversations ------------------------------ */
 
-export type ConversationType = "dm" | "group" | "server"; // 'server' reserved for future channels
+export type ConversationType = "dm" | "group" | "server" | "channel"; // 'channel' = server text channel
 
 export interface ConversationParticipant {
   user: PublicUser;
@@ -138,3 +138,56 @@ export const ackSchema = z.object({
   error: z.string().optional(),
 });
 export type Ack = z.infer<typeof ackSchema>;
+
+/* ---------------------------------- Servers -------------------------------- */
+
+export type ChannelKind = "text" | "voice";
+
+export interface ChannelDTO {
+  id: string;
+  serverId: string;
+  name: string;
+  type: ChannelKind;
+  topic?: string | null;
+  position: number;
+  conversationId?: string | null;
+}
+
+export interface ServerMemberDTO {
+  user: PublicUser;
+  nickname?: string | null;
+  roles: string[];
+  joinedAt: string;
+}
+
+export interface ServerDTO {
+  id: string;
+  name: string;
+  icon?: string | null;
+  ownerId: string;
+  isOwner: boolean;
+  channels: ChannelDTO[];
+  members?: ServerMemberDTO[];
+  memberCount?: number;
+  createdAt: string;
+}
+
+export const createServerSchema = z.object({
+  name: z.string().min(2).max(64),
+});
+export type CreateServerInput = z.infer<typeof createServerSchema>;
+
+export const createChannelSchema = z.object({
+  name: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9_-]+$/, "Channel names may only contain lowercase letters, numbers, _ and -"),
+  type: z.enum(["text", "voice"]).default("text"),
+  topic: z.string().max(256).optional(),
+});
+export type CreateChannelInput = z.infer<typeof createChannelSchema>;
+
+export const joinServerSchema = z.object({
+  serverId: z.string().min(1),
+});

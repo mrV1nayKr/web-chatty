@@ -1,0 +1,26 @@
+{
+  "name": "chatty",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "dev:memory": "turbo run dev:memory",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "server": "npm run dev --workspace=apps/server",
+    "web": "npm run dev --workspace=apps/web"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "typescript": "^5.9.0"
+  },
+  "packageManager": "npm@11.21.3",
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -6,6 +6,7 @@ import { connectDB } from "./config/db.js";
 import { authRouter } from "./routes/auth.js";
 import { conversationRouter } from "./routes/conversations.js";
 import { userRouter } from "./routes/users.js";
+import { serversRouter } from "./routes/servers.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { initSocket } from "./sockets/index.js";
 
@@ -27,6 +28,7 @@ async function main() {
   app.use("/api/auth", authRouter);
   app.use("/api/conversations", conversationRouter);
   app.use("/api/users", userRouter);
+  app.use("/api/servers", serversRouter);
 
   app.use((_req, res) => res.status(404).json({ error: "Not found" }));
   app.use(errorHandler);

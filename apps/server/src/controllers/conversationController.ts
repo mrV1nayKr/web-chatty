@@ -4,8 +4,21 @@ import { z } from "zod";
 import { Conversation } from "../models/Conversation.js";
 import { Message } from "../models/Message.js";
 import { User } from "../models/User.js";
+import { ServerMember } from "../models/ServerMember.js";
 import { notFound, forbidden } from "../utils/errors.js";
 import type { AuthedRequest } from "../middleware/auth.js";
+
+/** DM/group conversations require explicit participation; channel conversations require server membership. */
+export async function canAccessConversation(
+  convo: { type: string; participants: mongoose.Types.ObjectId[]; serverId?: mongoose.Types.ObjectId | null },
+  userId: string
+): Promise<boolean> {
+  if (convo.type === "channel") {
+    if (!convo.serverId) return false;
+    return !!(await ServerMember.exists({ serverId: convo.serverId, userId }));
+  }
+  return convo.participants.some((p) => p.toString() === userId);
+}
 
 const openDmSchema = z.object({
   userId: z.string().min(1),
@@ -104,7 +117,7 @@ export async function listMessages(req: AuthedRequest, res: Response) {
 
   const convo = await Conversation.findById(convoId);
   if (!convo) throw notFound("Conversation not found");
-  if (!convo.participants.some((p) => p.toString() === req.userDoc!._id.toString())) {
+  if (!(await canAccessConversation(convo, req.userDoc!._id.toString()))) {
     throw forbidden("Not a participant of this conversation");
   }
 

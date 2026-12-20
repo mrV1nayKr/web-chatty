@@ -20,7 +20,8 @@ import { getOrCreateUser } from "../services/userService.js";
 import { Conversation } from "../models/Conversation.js";
 import { Message as MessageModel } from "../models/Message.js";
 import { User } from "../models/User.js";
-import { serializeMessage } from "../controllers/conversationController.js";
+import { ServerMember } from "../models/ServerMember.js";
+import { canAccessConversation, serializeMessage } from "../controllers/conversationController.js";
 
 /* ------------------------------- Presence ---------------------------------- */
 
@@ -49,12 +50,30 @@ export function isUserOnline(userId: string): boolean {
 }
 
 async function conversationPartnerIds(userId: string): Promise<string[]> {
-  const convos = await Conversation.find({ participants: userId }).select("participants");
+  const uid = new mongoose.Types.ObjectId(userId);
+  const myServers = await ServerMember.find({ userId: uid }).select("serverId");
+  const serverIds = myServers.map((m) => m.serverId);
+
+  const convos = await Conversation.find({
+    $or: [
+      { participants: uid },
+      { type: "channel", serverId: { $in: serverIds } },
+    ],
+  }).select("participants serverId type");
+
   const partners = new Set<string>();
   for (const c of convos) {
-    for (const p of c.participants) {
-      const pid = p.toString();
-      if (pid !== userId) partners.add(pid);
+    if (c.type === "channel" && c.serverId) {
+      const members = await ServerMember.find({ serverId: c.serverId }).select("userId");
+      for (const m of members) {
+        const pid = m.userId.toString();
+        if (pid !== userId) partners.add(pid);
+      }
+    } else {
+      for (const p of c.participants) {
+        const pid = p.toString();
+        if (pid !== userId) partners.add(pid);
+      }
     }
   }
   return [...partners];
@@ -83,22 +102,28 @@ function fail(ack: ((r: Ack) => void) | undefined, error: string) {
 
 async function isParticipant(conversationId: string, userId: string) {
   if (!mongoose.isValidObjectId(conversationId)) return null;
-  return Conversation.findOne({
-    _id: conversationId,
-    participants: new mongoose.Types.ObjectId(userId),
-  });
+  const convo = await Conversation.findById(conversationId);
+  if (!convo) return null;
+  return (await canAccessConversation(convo, userId)) ? convo : null;
 }
 
-/** Emit an event to every participant's personal room (works even if they haven't opened the conv view). */
+/** Emit an event to every recipient's personal room (works even if they haven't opened the conv view). */
 async function emitToConversation(
   conversationId: string,
   event: string,
   payload: unknown
 ) {
-  const convo = await Conversation.findById(conversationId).select("participants");
+  const convo = await Conversation.findById(conversationId).select("type participants serverId");
   if (!convo || !io) return;
-  for (const p of convo.participants) {
-    io.to(`user:${p.toString()}`).emit(event, payload);
+  let recipientIds: string[];
+  if (convo.type === "channel" && convo.serverId) {
+    const members = await ServerMember.find({ serverId: convo.serverId }).select("userId");
+    recipientIds = members.map((m) => m.userId.toString());
+  } else {
+    recipientIds = convo.participants.map((p) => p.toString());
+  }
+  for (const pid of recipientIds) {
+    io.to(`user:${pid}`).emit(event, payload);
   }
 }
 
@@ -332,8 +357,14 @@ async function onConversationOpen(socket: Socket, payload: unknown, ack?: (r: Ac
 
   socket.join(`conv:${convo._id.toString()}`);
 
-  // presence snapshot for all participants
-  const others = convo.participants.filter((p) => p.toString() !== userId);
+  // presence snapshot for other conversation members
+  let others: mongoose.Types.ObjectId[];
+  if (convo.type === "channel" && convo.serverId) {
+    const members = await ServerMember.find({ serverId: convo.serverId }).select("userId");
+    others = members.map((m) => m.userId).filter((id) => id.toString() !== userId);
+  } else {
+    others = convo.participants.filter((p) => p.toString() !== userId);
+  }
   const docs = await User.find({ _id: { $in: others } }).select("username status lastSeen");
   const online: Record<string, { status: string; lastSeen?: string }> = {};
   for (const p of docs) {

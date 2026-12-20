@@ -6,6 +6,8 @@
  * Requires env vars:
  *   SUPABASE_URL, SUPABASE_ANON_KEY  (Supabase project)
  * Optional:
+ *   SUPABASE_SECRET_KEY  — service/secret key; auto-confirms test users when
+ *                         email confirmation is enabled on the project
  *   API_URL (default http://localhost:4000)
  *
  * Server must already be running (e.g. `npm run dev:memory --workspace=apps/server`).
@@ -15,6 +17,7 @@ import { io } from "socket.io-client";
 const API = process.env.API_URL ?? "http://localhost:4000";
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const ANON_KEY = process.env.SUPABASE_ANON_KEY;
+const SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
 
 if (!SUPABASE_URL || !ANON_KEY) {
   console.error("Set SUPABASE_URL and SUPABASE_ANON_KEY env vars to run this test.");
@@ -23,8 +26,8 @@ if (!SUPABASE_URL || !ANON_KEY) {
 
 const SUFFIX = Date.now().toString(36);
 const users = {
-  a: { username: `alice${SUFFIX}`, email: `alice${SUFFIX}@test.com`, password: "password123!" },
-  b: { username: `bob${SUFFIX}`, email: `bob${SUFFIX}@test.com`, password: "password123!" },
+  a: { username: `alice${SUFFIX}`, email: `alice${SUFFIX}@chatty.dev`, password: "password123!" },
+  b: { username: `bob${SUFFIX}`, email: `bob${SUFFIX}@chatty.dev`, password: "password123!" },
 };
 
 let failures = 0;
@@ -54,8 +57,26 @@ async function api(path, { method = "GET", body, token } = {}) {
 }
 
 async function signUp(u) {
+  if (SECRET_KEY) {
+    // Admin API creates confirmed users without sending email (avoids signup rate limits)
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SECRET_KEY, Authorization: `Bearer ${SECRET_KEY}` },
+      body: JSON.stringify({ email: u.email, password: u.password, email_confirm: true, user_metadata: { username: u.username } }),
+    });
+    if (!res.ok) throw new Error(`admin signup failed: ${res.status} ${await res.text()}`);
+    return;
+  }
   const r = await supabaseAuth("/signup", { email: u.email, password: u.password, data: { username: u.username } });
   if (r.status >= 400) throw new Error(`signup failed: ${JSON.stringify(r.json)}`);
+  if (SECRET_KEY && r.json?.id) {
+    const confirm = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${r.json.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", apikey: SECRET_KEY, Authorization: `Bearer ${SECRET_KEY}` },
+      body: JSON.stringify({ email_confirm: true }),
+    });
+    if (!confirm.ok) throw new Error(`admin confirm failed: ${confirm.status}`);
+  }
 }
 
 async function signIn(u) {

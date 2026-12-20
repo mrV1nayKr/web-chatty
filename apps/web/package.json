@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@chatty/shared": "*",
+    "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.1",
     "axios": "^1.7.9",
     "next": "^15.1.4",
